@@ -11,11 +11,11 @@ window.SITE = {
 
   /* ---- サイト共通 ---- */
   meta: {
-    pageTitle: "EnhancedMobs",
-    description: "敵は学び、対策する。すこしづつ世界が危険になっていくPaperプラグイン。",
-    brandPre: "Enhanced",
+    pageTitle: "ExtendEnhancedMobs",
+    description: "EnhancedMobs をベースにした超難易度版。敵は個性を持ち、居座りを警戒し、壁を壊して攻め込む Paper プラグイン。",
+    brandPre: "ExtendEnhanced",
     brandAccent: "Mobs",
-    githubUrl: "https://github.com/Pendiv/MOBenhance",
+    githubUrl: "https://github.com/Pendiv/ExtendEnhancedMobs",
   },
 
   /* ---- ヘッダーのナビ（全ページ共通。page = どのページを指すか） ---- */
@@ -32,20 +32,20 @@ window.SITE = {
 
   /* ---- ヒーロー（最上部の見出し） ---- */
   hero: {
-    eyebrow: "Paper プラグイン",
-    title: 'モンスターに<span class="hl">レベル</span>と<span class="hl">特性</span>を。',
-    lede: "出現するモンスターは成長し、特性を持つ。" +
-          "プレイヤーの動きに応じて、その場の危険度が変わる。" +
-          "Minecraft サーバー用のプラグインです。",
+    eyebrow: "Paper プラグイン · EnhancedMobs 超難易度版",
+    title: '敵を、<span class="hl">理不尽</span>の一歩手前まで。',
+    lede: "EnhancedMobs をベースにした超難易度版。" +
+          "敵は隠れた個性を持ち、居座りを警戒し、壁を壊して攻め込み、種族ごとの固有戦術で襲ってくる。" +
+          "クリア不可能にはしない、歯ごたえのある高難易度を狙ったプラグインです。",
     ctas: [
-      { label: "GitHub を見る", href: "https://github.com/Pendiv/MOBenhance", primary: true },
-      { label: "導入方法",      href: "#install",                            primary: false },
+      { label: "GitHub を見る", href: "https://github.com/Pendiv/ExtendEnhancedMobs", primary: true },
+      { label: "導入方法",      href: "#install",                                     primary: false },
     ],
     badges: [
-      { value: "最大500の",  label: "Lv 上限" },
-      { value: "多数の", label: "特性" },
-      { value: "大量の", label: "スキル" },
-      { value: "新たな", label: "カスタム次元" },
+      { value: "隠匿の", label: "個性" },
+      { value: "居座り", label: "警戒システム" },
+      { value: "破壊する", label: "攻城 AI" },
+      { value: "種族別の", label: "脅威化" },
     ],
   },
 
@@ -467,10 +467,10 @@ window.SITE = {
   /* ---- 基盤ライブラリ attributelib（必須依存） ---- */
   attributelib: {
     heading: "土台となるライブラリ「attributelib」",
-    sub: "EnhancedMobs は、独立した基盤ライブラリ attributelib の上で動く。導入時はこちらも必須。",
+    sub: "ExtendEnhancedMobs は、独立した基盤ライブラリ attributelib の上で動く。導入時はこちらも必須。",
     intro: "プレイヤーごとのステータスを一括で管理するためのライブラリ。" +
            "主にカスタム属性・ダメージ計算・装備同期・表示のためのライブラリ。4 層で構成される。" +
-           "EnhancedMobs の回復倍率・与/被ダメージ倍率・魔法ダメージは、これを元に作られている",
+           "回復倍率・与/被ダメージ倍率・魔法ダメージは、これを元に作られている",
     layers: [
       { title: "1. 属性エンジン",         body: "カスタム属性の登録・計算・モディファイア管理（恒久／時限）。エンティティの PDC に保持する。" },
       { title: "2. ダメージパイプライン", body: "元素／会心／防具貫通／全体倍率を、順序保証された単一リスナーで処理する。" },
@@ -504,7 +504,7 @@ window.SITE = {
       title: "手順",
       items: [
         "<strong>attributelib</strong> を <code>plugins/</code> に入れる",
-        "<strong>EnhancedMobs</strong> の jar を <code>plugins/</code> に入れる",
+        "<strong>ExtendEnhancedMobs</strong> の jar を <code>plugins/</code> に入れる（本体 EnhancedMobs とは同時に入れない）",
         "サーバーを起動すると <code>config.yml</code> が生成される。起動後、正常なプロセスが発火した後、再起動が 1 回必要",
         "必要に応じて設定を編集し、再起動または リロード",
       ],
@@ -625,8 +625,8 @@ window.SITE = {
 
   /* ---- フッター ---- */
   footer: {
-    title: "EnhancedMobs",
-    sub: 'A Paper plugin · 作者 DIV · <a href="https://github.com/Pendiv/MOBenhance" target="_blank" rel="noopener">GitHub</a>',
+    title: "ExtendEnhancedMobs",
+    sub: 'A Paper plugin · EnhancedMobs 超難易度版 · 作者 DIV · <a href="https://github.com/Pendiv/ExtendEnhancedMobs" target="_blank" rel="noopener">GitHub</a>',
   },
 
 };
