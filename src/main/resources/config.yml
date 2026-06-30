@@ -12,6 +12,9 @@ leveling:
   enabled: true
   # Hard cap on mob level.
   max-mob-level: 500
+  # Width of one "wall" band. Trait-count cap, stat multiplier, and the spawn wobble clamp
+  # all step at multiples of this. 100 = walls at Lv100/200/300/400.
+  band-size: 100
   # Danger added per block of distance from the world's spawn point.
   distance-factor: 0.02
   # Final coefficient applied to the fully-computed level (after dimension/location scaling).
@@ -38,13 +41,105 @@ enhancement:
     movement-speed: 0.005
   # Cap on the total speed bonus; high speed breaks mob AI/pathfinding.
   max-speed-bonus: 0.3
+  # "Wall" stat scaling: per-step amounts are multiplied by (this ^ band), where
+  # band = level / leveling.band-size. 1.5 => band0 x1, band1 x1.5, band2 x2.25, ...
+  # Each 100-level wall sharply raises how much each level is worth. 1.0 disables it.
+  band-stat-multiplier: 1.5
+
+mob-gear:
+  # Zombie- and skeleton-family mobs always wear a blue-dyed leather cap (checked 1 tick after
+  # spawn; skipped if they already have a helmet). The cap never drops.
+  leather-cap: true
+
+# Threat: per-mob-type signature behaviours for leveled mobs.
+#   creeper          — survives its explosion and re-primes; charges = 1 + level/100 (Lv500 = 6).
+#   enderman         — occasionally throws a chorus fruit; on hit the player is force-teleported.
+#   zombified-piglin — always hostile (no neutral grace period).
+#   spider           — fires web shots that spawn temporary cobwebs (cave spider also poisons).
+#   slime            — contact applies slowness; on death the split explodes (damage scales with
+#                      size, too-small slimes deal none) dealing AoE damage + slowness.
+#   witch            — lingering poison; telegraphed (~1.2s) splash healing/swiftness at its feet,
+#                      and swiftness onto nearby hostile mobs (a support caster).
+#   ghast            — its fireballs gently home toward the player.
+threat:
+  enabled: true
+  creeper: true
+  enderman: true
+  zombified-piglin: true
+  spider: true
+  slime: true
+  witch: true
+  ghast: true
+
+detection:
+  # Every leveled mob's FOLLOW_RANGE (player detection/targeting distance) is multiplied by a
+  # random factor drawn uniformly from [min, max] per mob. 1.0 = no change. This is independent
+  # of the siege whitelist — it applies to all leveled mobs.
+  enabled: true
+  min-multiplier: 2.0
+  max-multiplier: 15.0
+
+# Siege AI: whitelisted mobs dig through obstacles to reach players, break exposed light
+# sources nearby, pillar/bridge with blocks, and detect players from farther away.
+# Processing only runs for mobs within `radius` of a player. Broken blocks never drop items;
+# ores, functional blocks (anvils etc.), and block-entities (chests/furnaces/spawners) are
+# never broken. Placed blocks decay (cobble: 10s of sun; nether/end: timed) and are restored
+# on chunk unload / shutdown, so nothing is permanently griefed.
+siege:
+  enabled: true
+  # Per-player activation radius (blocks). Mobs farther than this from every player are idle.
+  radius: 128.0
+  # true  = break/place by direct world write (no event, ignores protection plugins, lighter).
+  # false = fire EntityChangeBlockEvent (anti-grief / claim plugins can cancel it; heavier).
+  lightweight-breaking: true
+  # Radius for the passive "break exposed light sources" behaviour (line-of-sight required).
+  light-radius: 4
+  # Mining speed multiplier. Break time per block ~= hardness * 1.5 / this. Higher = faster.
+  mining-speed: 1.0
+  # Ticks of being unable to move (while chasing a player) before the mob starts digging.
+  stuck-ticks: 20
+  # Placed cobblestone (overworld) breaks after this many seconds of sky/daytime exposure.
+  cobble-sun-decay-seconds: 10.0
+  # Placed netherrack/endstone (no sun) breaks this many seconds after placement.
+  nether-end-decay-seconds: 30.0
+  # Mob types that get the siege AI. Default: bipedal humanoids + the warden.
+  whitelist:
+    - ZOMBIE
+    - ZOMBIE_VILLAGER
+    - HUSK
+    - DROWNED
+    - ZOMBIFIED_PIGLIN
+    - PIGLIN
+    - PIGLIN_BRUTE
+    - SKELETON
+    - STRAY
+    - WITHER_SKELETON
+    - BOGGED
+    - PILLAGER
+    - VINDICATOR
+    - EVOKER
+    - ILLUSIONER
+    - WITCH
+    - WARDEN
+
+personality:
+  # Hidden, level-independent mob "personality". Every leveled mob rolls exactly ONE,
+  # uniformly at random (unlike weighted, level-gated traits). Personalities are concealed
+  # information: nothing in the UI reveals them and no existing display is altered — only the
+  # personality's own effect is visible (e.g. an invisible mob, or the absence of a glow).
+  # Examples: 薄い存在感 (permanent invisibility), 五等星 (disables the level glow cue),
+  #           筋骨隆々 (+20% melee attack).
+  enabled: true
 
 traits:
   # Roll traits on leveled mobs. false = mobs still get levels/stats but no traits.
   # (Independent of leveling.enabled; if leveling is off, no traits roll regardless.)
   enabled: true
-  # Max number of distinct traits one mob can roll.
+  # Max number of distinct traits one mob can roll (at band 0, i.e. Lv0-99).
   max-count: 4
+  # "Wall" trait cap: each 100-level band (leveling.band-size) raises the cap by this much.
+  # 2 => Lv0-99:4, 100-199:6, 200-299:8, 300-399:10, 400+:12. (cost-factor still divides the cap.)
+  band-bonus: 2
   # Chance to stop rolling after each trait granted (varies how many a mob gets).
   suppression: 0.1
   # How often (ticks) aura/periodic traits fire (SHULKER, KILLER_AURA, PULLING, REPELLING).
@@ -99,16 +194,29 @@ skills:
   crit_mastery: true          # 会心システム強化 (全)
   spell_refactor: true        # スペルリファクター (剣)
 
+# Single dial for all death consequences. Higher = harsher; each level is CUMULATIVE
+# (it adds to everything below it). This overrides the grave loss knobs entirely.
+#  -1: Reverse death penalty — dying 3+ times in one MC day lowers nearby mob levels
+#      (accident relief). Grave is permanent (never expires) and recovers 100% of drops.
+#   0: Neutral — no relief, no respawn penalty. Permanent grave, 100% recovery.
+#   1: + Respawn penalty — respawn does NOT refill hunger (drops to a low value) and you
+#      take damage down to 75% of max HP. Grave still permanent, 100% recovery.
+#   2: + Grave expires after 1 hour (real time) if not recovered.
+#   3: Grave expires after 10 minutes (real time).
+#   4: Grave disabled entirely — drops scatter vanilla-style at the death spot.
+death-penalty:
+  level: 1
+
 # Death graves. On death (unless keepInventory or empty), items are stored in a grave that
 # only physically appears (a double chest + floating "<name>の墓" label) when the owner is
 # within range. While away/offline the grave does not exist, so no one can touch it.
 grave:
+  # Master switch. The grave's death-penalty behaviour (whether it exists, recovery, durability/
+  # XP loss, and expiry) is driven entirely by death-penalty.level below — those knobs are no
+  # longer set here. This switch only force-disables graves regardless of the dial.
   enabled: true
   # Worlds where graves are never created (mob/items drop vanilla-style instead).
   disabled-worlds: []
-  # Real-world days before a grave expires and drops its contents in place.
-  # Lowering this (e.g. ~0.007 = 10 min) makes the grave just a short "items last a bit longer" buffer.
-  expiry-days: 7.0
   # Owner proximity (blocks) that materializes the grave and enables /grave recover.
   range: 32.0
   # Max radius (blocks) of the placement search for a good grave spot. Lower = more likely to
@@ -116,21 +224,29 @@ grave:
   search-radius: 196
   # Enable the /grave command (list + recover).
   command-enabled: true
-  # --- Death penalty knobs ---
-  # Percent of dropped items that are RECOVERED into the grave. The rest scatter at the death
-  # spot (an "abandonment" rate: not deleted, but left where you died — may burn in lava etc.).
-  # 100 = no loss.
-  recovery-rate: 100.0
-  # Each damageable item stored in the grave loses a random 0..N percent of its durability.
-  # 0 = off.
-  durability-loss-max: 0.0
-  # Each enhanced item stored in the grave loses N percent of its total invested XP (level is
-  # re-derived lower). 0 = off.
-  xp-loss: 0.0
 
 logging:
   # Log each mob that spawns WITH traits, as "<type> Lv<n> [TRAITS]". Spammy; testing only.
   traited-spawns: false
+
+# Alert system: camping in one spot and killing mobs builds an "alert level" that raises the
+# level of mobs spawning around you. It fades over time once you stop. Shown on the sideboard.
+alert:
+  enabled: true
+  # Anchor radius (blocks). Kills within this of your anchor accumulate; moving beyond it
+  # relocates the anchor and resets the accumulator (so roaming doesn't build alert).
+  radius: 24.0
+  # Points added per hostile-mob kill inside the anchor.
+  kill-value: 1.0
+  # Points needed to raise the alert level by 1 (≈ this many kills per level at kill-value 1).
+  threshold: 20.0
+  # Maximum alert level.
+  max-level: 10
+  # Ticks without a kill before the alert level drops by 1 (lazy decay). 2400 = 2 in-game minutes.
+  decay-ticks: 2400
+  # Danger (mob-level) added per alert level. Applied before the leveling final-multiplier,
+  # so it flows through levels → traits → personalities like the rest of the difficulty.
+  level-bonus: 10.0
 
 default-difficulty:
   # Base danger added to every mob before the other components.

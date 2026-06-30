@@ -418,11 +418,10 @@ public final class GraveManager {
     public void tick() {
         double range = config.graveRange;
         double rangeSq = range * range;
-        long expiryMillis = (long) (config.graveExpiryDays * 24L * 60L * 60L * 1000L);
         long now = System.currentTimeMillis();
         for (Grave grave : new ArrayList<>(graves.values())) {
             try {
-                tickGrave(grave, rangeSq, expiryMillis, now);
+                tickGrave(grave, rangeSq, now);
             } catch (Exception e) {
                 // 1つの墓で例外が出ても周期処理全体を止めない。
                 plugin.getLogger().warning("[grave] tick error for " + grave.id() + ": " + e);
@@ -430,8 +429,9 @@ public final class GraveManager {
         }
     }
 
-    private void tickGrave(Grave grave, double rangeSq, long expiryMillis, long now) {
-        if (now - grave.createdMillis() >= expiryMillis) {
+    private void tickGrave(Grave grave, double rangeSq, long now) {
+        // 失効: デスペナルティ値が永続(level<=1)を指定していれば失効させない。
+        if (config.graveExpires && now - grave.createdMillis() >= config.graveExpiryMillis) {
             expire(grave);
             return;
         }

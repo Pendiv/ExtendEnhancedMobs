@@ -52,14 +52,32 @@ public final class DifficultyCalculator {
         this.locations = locations;
     }
 
-    /** スポーン時のレベルを算出（揺らぎあり）。[0, maxMobLevel] にクランプ。 */
+    /**
+     * スポーン時のレベルを算出（揺らぎあり）。[0, maxMobLevel] にクランプ。
+     *
+     * <p>帯クランプ（上振れの壁越え抑制）は行わない。召喚・分裂など、難易度から
+     * 意図的に乖離させる個体はこちらを使う。通常スポーンは {@link #computeBandLimited} を使う。
+     */
     public int compute(Location loc) {
         Player reference = nearestPlayer(loc);
-        int level = (int) Math.round(rawDanger(loc, reference, true));
-        level = dimensions.scaleLevel(loc.getWorld(), level);
-        level = (int) Math.round(level * locations.multiplier(loc));
-        level = (int) Math.round(level * config.finalMultiplier);
-        level = (int) Math.round(applyAccidentRelief(level, reference)); // 連続死亡による事故救済
+        return applyPipeline(rawDanger(loc, reference, true), loc, reference, true);
+    }
+
+    /**
+     * 通常スポーン用のレベル算出。{@link #compute} に「帯クランプ」を加える。
+     *
+     * <p>揺らぎなしの中心難易度が属する {@code band-size}（既定 100）レベル帯の上限を
+     * 上振れが超えないよう頭打ちにする（例: 中心 290 → 上振れても 299）。下振れは帯を下回ってよい。
+     *
+     * <p>ボス例外・per-mob ボーナス持ち・召喚/分裂など、難易度から意図的に乖離する個体には
+     * 用いない（壁を越える強化を潰さないため）。それらは {@link #compute} を使う。
+     */
+    public int computeBandLimited(Location loc) {
+        Player reference = nearestPlayer(loc);
+        int center = applyPipeline(rawDanger(loc, reference, false), loc, reference, false);
+        int wobbled = applyPipeline(rawDanger(loc, reference, true), loc, reference, false);
+        int ceiling = (Math.max(0, center) / config.bandSize) * config.bandSize + (config.bandSize - 1);
+        int level = Math.min(wobbled, ceiling); // 上限のみ頭打ち（下振れは帯を割ってよい）
         if (level < 0) {
             level = 0;
         }
@@ -69,14 +87,32 @@ public final class DifficultyCalculator {
         return level;
     }
 
-    /** プレイヤーの難易度表示値を算出（揺らぎなし）。 */
+    /** プレイヤーの難易度表示値を算出（揺らぎなし・帯クランプなし。検証用の素の難易度）。 */
     public int playerDifficulty(Player player) {
-        int value = (int) Math.round(rawDanger(player.getLocation(), player, false));
-        value = dimensions.scaleLevel(player.getWorld(), value);
-        value = (int) Math.round(value * locations.multiplier(player.getLocation()));
-        value = (int) Math.round(value * config.finalMultiplier);
-        value = (int) Math.round(applyAccidentRelief(value, player)); // 連続死亡による事故救済（本人）
+        int value = applyPipeline(rawDanger(player.getLocation(), player, false),
+                player.getLocation(), player, false);
         return Math.max(0, value);
+    }
+
+    /**
+     * rawDanger に次元/地点スケール・最終倍率・事故救済を適用する共通パイプライン。
+     * {@code clampMax} が true のときのみ [0, maxMobLevel] にクランプ（下限のみの調整は呼び出し側）。
+     */
+    private int applyPipeline(double rawDanger, Location loc, Player reference, boolean clampMax) {
+        int value = (int) Math.round(rawDanger);
+        value = dimensions.scaleLevel(loc.getWorld(), value);
+        value = (int) Math.round(value * locations.multiplier(loc));
+        value = (int) Math.round(value * config.finalMultiplier);
+        value = (int) Math.round(applyAccidentRelief(value, reference)); // 連続死亡による事故救済
+        if (clampMax) {
+            if (value < 0) {
+                value = 0;
+            }
+            if (value > config.maxMobLevel) {
+                value = config.maxMobLevel;
+            }
+        }
+        return value;
     }
 
     /**
@@ -84,7 +120,7 @@ public final class DifficultyCalculator {
      * {@code value × (1 - 永続軽減) × (1 - 臨時軽減) − 臨時実数軽減}。臨時分は MC1日で失効する。
      */
     private double applyAccidentRelief(double value, Player reference) {
-        if (reference == null) {
+        if (reference == null || !config.reliefEnabled) { // 逆デスペナルティは death-penalty.level == -1 のみ
             return value;
         }
         PlayerData pd = PlayerData.of(reference);
@@ -96,7 +132,11 @@ public final class DifficultyCalculator {
     private double rawDanger(Location loc, Player reference, boolean wobble) {
         double core = (globalDanger(loc, reference, wobble) + personalDanger(loc, reference)) * dayFactor();
         double offset = reference == null ? 0.0 : PlayerData.of(reference).getDifficultyOffset();
-        return core + offset;
+        // 警戒システム: 基準プレイヤーの警戒度に応じて危険度を底上げ（一か所での撃破蓄積、時間減衰）。
+        double alert = (reference == null || !config.alertEnabled) ? 0.0
+                : PlayerData.of(reference).effectiveAlertLevel(
+                        Bukkit.getWorlds().get(0).getGameTime()) * config.alertLevelBonus;
+        return core + offset + alert;
     }
 
     private double globalDanger(Location loc, Player reference, boolean wobble) {

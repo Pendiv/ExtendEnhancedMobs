@@ -46,11 +46,16 @@ public final class LevelScaler {
     public void apply(LivingEntity mob, int level) {
         int[] counts = allocate(level);
 
-        applyFlat(mob, Attribute.MAX_HEALTH, healthKey, counts[HEALTH] * config.enhHealth);
-        applyFlat(mob, Attribute.ARMOR, armorKey, counts[ARMOR] * config.enhArmor);
-        applyFlat(mob, Attribute.ATTACK_DAMAGE, attackKey, counts[ATTACK] * config.enhAttack);
+        // 100レベル帯ごとの「壁」: per-step を bandStatMultiplier^帯 で段階強化する。
+        // 帯境界を越えるたびに1レベルあたりの伸びが跳ね上がる（例: 既定 1.5^帯）。
+        double bandMult = Math.pow(config.bandStatMultiplier, level / config.bandSize);
 
-        double speedBonus = Math.min(counts[SPEED] * config.enhSpeed, config.maxSpeedBonus);
+        applyFlat(mob, Attribute.MAX_HEALTH, healthKey, counts[HEALTH] * config.enhHealth * bandMult);
+        applyFlat(mob, Attribute.ARMOR, armorKey, counts[ARMOR] * config.enhArmor * bandMult);
+        applyFlat(mob, Attribute.ATTACK_DAMAGE, attackKey, counts[ATTACK] * config.enhAttack * bandMult);
+
+        // 速度は壁強化後もハードキャップを維持する（高速はAI/経路探索を壊すため）。
+        double speedBonus = Math.min(counts[SPEED] * config.enhSpeed * bandMult, config.maxSpeedBonus);
         applyFlat(mob, Attribute.MOVEMENT_SPEED, speedKey, speedBonus);
 
         AttributeInstance maxHealth = mob.getAttribute(Attribute.MAX_HEALTH);

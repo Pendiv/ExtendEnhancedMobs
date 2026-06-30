@@ -1,6 +1,8 @@
 package DIV.enhancedMobs.core;
 
 import DIV.enhancedMobs.EnhancedMobs;
+import DIV.enhancedMobs.config.MainConfig;
+import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -33,6 +35,14 @@ public final class PlayerData {
     private static final double RELIEF_TEMP_PCT_STEP = 0.02;
     /** 死亡1回あたりの臨時危険度軽減（実数8）。 */
     private static final double RELIEF_TEMP_FLAT_STEP = 8.0;
+
+    // ---- 警戒システム（一か所での撃破蓄積で上昇・時間減衰） ----
+    private static final NamespacedKey ALERT_LEVEL = key("alert_level");
+    private static final NamespacedKey ALERT_POINTS = key("alert_points");
+    private static final NamespacedKey ALERT_ANCHOR_WORLD = key("alert_anchor_world");
+    private static final NamespacedKey ALERT_ANCHOR_X = key("alert_anchor_x");
+    private static final NamespacedKey ALERT_ANCHOR_Z = key("alert_anchor_z");
+    private static final NamespacedKey ALERT_LAST_TICK = key("alert_last_tick");
 
     private static NamespacedKey key(String name) {
         return new NamespacedKey(EnhancedMobs.get(), name);
@@ -125,5 +135,59 @@ public final class PlayerData {
             pdc.set(RELIEF_TEMP_FLAT, PersistentDataType.DOUBLE, getDouble(RELIEF_TEMP_FLAT) + RELIEF_TEMP_FLAT_STEP);
             pdc.set(RELIEF_TEMP_EXPIRY, PersistentDataType.LONG, currentDay + 1);
         }
+    }
+
+    // ---- 警戒システム ----
+
+    private int getInt(NamespacedKey k) {
+        Integer v = pdc.get(k, PersistentDataType.INTEGER);
+        return v == null ? 0 : v;
+    }
+
+    /**
+     * 遅延減衰を反映した現在の警戒度。最後の撃破から {@code alert-decay-ticks} 経過ごとに 1 下がる。
+     * 純粋な読み出し（保存はしない。次の撃破記録時に再ベース化される）。
+     */
+    public int effectiveAlertLevel(long now) {
+        int level = getInt(ALERT_LEVEL);
+        if (level <= 0) {
+            return 0;
+        }
+        long decay = Math.max(1L, EnhancedMobs.get().mainConfig().alertDecayTicks);
+        long steps = (now - getLong(ALERT_LAST_TICK, now)) / decay;
+        return steps <= 0 ? level : (int) Math.max(0, level - steps);
+    }
+
+    /**
+     * 敵対モブ撃破を警戒システムへ記録する。アンカー半径内なら蓄積し、閾値超過で警戒度+1。
+     * アンカー外（または初撃・別ワールド）ならアンカーを移して蓄積をリセットしてから加算する。
+     */
+    public void recordAlertKill(Location killLoc, long now) {
+        MainConfig config = EnhancedMobs.get().mainConfig();
+        int level = effectiveAlertLevel(now); // 遅延減衰を先に確定
+        double points = getDouble(ALERT_POINTS);
+
+        String anchorWorld = pdc.get(ALERT_ANCHOR_WORLD, PersistentDataType.STRING);
+        boolean sameAnchor = anchorWorld != null
+                && anchorWorld.equals(killLoc.getWorld().getName())
+                && Math.hypot(killLoc.getX() - getInt(ALERT_ANCHOR_X), killLoc.getZ() - getInt(ALERT_ANCHOR_Z))
+                        <= config.alertRadius;
+        if (!sameAnchor) {
+            pdc.set(ALERT_ANCHOR_WORLD, PersistentDataType.STRING, killLoc.getWorld().getName());
+            pdc.set(ALERT_ANCHOR_X, PersistentDataType.INTEGER, killLoc.getBlockX());
+            pdc.set(ALERT_ANCHOR_Z, PersistentDataType.INTEGER, killLoc.getBlockZ());
+            points = 0;
+        }
+        points += config.alertKillValue;
+        while (points >= config.alertThreshold && level < config.alertMaxLevel) {
+            points -= config.alertThreshold;
+            level++;
+        }
+        if (level >= config.alertMaxLevel) {
+            points = Math.min(points, config.alertThreshold); // 上限到達後は溜め込み過ぎない
+        }
+        pdc.set(ALERT_LEVEL, PersistentDataType.INTEGER, level);
+        pdc.set(ALERT_POINTS, PersistentDataType.DOUBLE, points);
+        pdc.set(ALERT_LAST_TICK, PersistentDataType.LONG, now); // 減衰タイマーを撃破でリセット
     }
 }

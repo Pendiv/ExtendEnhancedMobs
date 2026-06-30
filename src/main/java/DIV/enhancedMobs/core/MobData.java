@@ -16,6 +16,7 @@ public final class MobData {
 
     public static final NamespacedKey LEVEL = key("level");
     public static final NamespacedKey TRAITS = key("traits");
+    public static final NamespacedKey PERSONALITY = key("personality");
 
     private static NamespacedKey key(String name) {
         return new NamespacedKey(EnhancedMobs.get(), name);
@@ -55,6 +56,16 @@ public final class MobData {
 
     public void setTraitsRaw(String raw) {
         pdc.set(TRAITS, PersistentDataType.STRING, raw);
+    }
+
+    /** 個性 id を返す。未設定時は空文字列。 */
+    public String getPersonalityRaw() {
+        String value = pdc.get(PERSONALITY, PersistentDataType.STRING);
+        return value == null ? "" : value;
+    }
+
+    public void setPersonalityRaw(String id) {
+        pdc.set(PERSONALITY, PersistentDataType.STRING, id);
     }
 
     public LivingEntity entity() {

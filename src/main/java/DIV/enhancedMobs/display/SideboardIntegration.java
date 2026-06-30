@@ -33,6 +33,17 @@ public final class SideboardIntegration {
                 Component.text("総合難易度", NamedTextColor.WHITE),
                 player -> Component.text(plugin.difficulty().playerDifficulty(player))));
 
+        // 警戒度（一か所での撃破蓄積で上昇・時間減衰）。0 のときは控えめにグレー表示。
+        if (plugin.mainConfig().alertEnabled) {
+            Sideboard.addLine("user", Sideboard.line("alert",
+                    Component.text("警戒度", NamedTextColor.WHITE),
+                    player -> {
+                        int lv = DIV.enhancedMobs.core.PlayerData.of(player).effectiveAlertLevel(
+                                org.bukkit.Bukkit.getWorlds().get(0).getGameTime());
+                        return Component.text(lv, lv > 0 ? NamedTextColor.RED : NamedTextColor.GRAY);
+                    }));
+        }
+
         if (!plugin.mainConfig().enhancementEnabled) {
             return;
         }

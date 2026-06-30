@@ -55,6 +55,8 @@ import DIV.enhancedMobs.core.TraitConditions;
 import DIV.enhancedMobs.task.FastTick;
 import DIV.enhancedMobs.task.MobTickTask;
 import DIV.enhancedMobs.trait.Trait;
+import DIV.enhancedMobs.personality.PersonalityService;
+import DIV.enhancedMobs.threat.ThreatService;
 import DIV.enhancedMobs.trait.TraitService;
 import DIV.enhancedMobs.trait.gtsolo.MediatorFieldTrait;
 import DIV.enhancedMobs.world.AmeijiaGate;
@@ -83,9 +85,13 @@ public final class EnhancedMobs extends JavaPlugin {
     private LevelScaler levelScaler;
     private TraitDisplay traitDisplay;
     private TraitService traitService;
+    private PersonalityService personalityService;
+    private ThreatService threatService;
     private DimensionConfig dimensionConfig;
     private MobBonusConfig mobBonusConfig;
     private GraveManager graveManager;
+    private DIV.enhancedMobs.config.SiegeConfig siegeConfig;
+    private DIV.enhancedMobs.siege.SiegeManager siegeManager;
 
     /** NamespacedKey生成用のグローバルアクセサ。 */
     public static EnhancedMobs get() {
@@ -122,10 +128,13 @@ public final class EnhancedMobs extends JavaPlugin {
         this.mainConfig = new MainConfig(this);
         this.dimensionConfig = new DimensionConfig(this);
         this.mobBonusConfig = new MobBonusConfig(this);
+        this.siegeConfig = new DIV.enhancedMobs.config.SiegeConfig(this);
         this.difficultyCalculator = new DifficultyCalculator(mainConfig, dimensionConfig, new LocationConfig(this));
         this.levelScaler = new LevelScaler(this, mainConfig);
         this.traitDisplay = new TraitDisplay(this, mainConfig);
         this.traitService = new TraitService(this, mainConfig, new EntityConfig(this), dimensionConfig);
+        this.personalityService = new PersonalityService();
+        this.threatService = new ThreatService(mainConfig);
 
         // クラッシュ時に残留したDisplayエンティティを除去。
         traitDisplay.sweepOrphans();
@@ -147,11 +156,23 @@ public final class EnhancedMobs extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new ProjectileListener(this), this);
         getServer().getPluginManager().registerEvents(new ResurrectListener(), this);
         getServer().getPluginManager().registerEvents(new DisplayListener(this), this);
+        // 脅威化（MOBごとの個別強化）の飛翔体処理（ガスト誘導・コーラスTP・粘糸）。
+        getServer().getPluginManager().registerEvents(
+                new DIV.enhancedMobs.listener.ThreatListener(this), this);
 
         // 墓システム（死亡時にアイテムを墓へ。所有者接近で顕現する Model B）。
         this.graveManager = new GraveManager(this, mainConfig);
         getServer().getPluginManager().registerEvents(new GraveListener(graveManager), this);
         getServer().getScheduler().runTaskTimer(this, graveManager::tick, 20L, 20L);
+
+        // 攻城AI（包括的強化）: 近傍モブへハンドラを撒くスキャンと、設置ブロックの崩壊。
+        this.siegeManager = new DIV.enhancedMobs.siege.SiegeManager(this, siegeConfig);
+        if (siegeConfig.enabled) {
+            getServer().getPluginManager().registerEvents(
+                    new DIV.enhancedMobs.listener.SiegeListener(siegeManager), this);
+            getServer().getScheduler().runTaskTimer(this, siegeManager::scan, 10L, 10L);
+            getServer().getScheduler().runTaskTimer(this, siegeManager::tickDecay, 20L, 20L);
+        }
 
         if (mainConfig.enhancementEnabled) {
             getServer().getPluginManager().registerEvents(new ItemXpListener(), this);
@@ -213,7 +234,8 @@ public final class EnhancedMobs extends JavaPlugin {
         // デスホライゾーン: 凋落の道の管理・効果適用タスクを起動。
         DIV.enhancedMobs.trait.gtsolo.DeathHorizonTrait.init(this);
 
-        getLogger().info("EnhancedMobs enabled with " + traitService.registry().all().size() + " traits.");
+        getLogger().info("EnhancedMobs enabled with " + traitService.registry().all().size() + " traits, "
+                + personalityService.registry().all().size() + " personalities.");
     }
 
     /** エリトラ追加レシピのキー（レシピブック解禁にも使う）。 */
@@ -249,6 +271,10 @@ public final class EnhancedMobs extends JavaPlugin {
         if (graveManager != null) {
             graveManager.onDisable();
         }
+        // 攻城AI: 設置ブロックを全て元へ復元（永続グリーフ防止）。
+        if (siegeManager != null) {
+            siegeManager.restoreAll();
+        }
         getLogger().info("EnhancedMobs disabled.");
     }
 
@@ -269,13 +295,37 @@ public final class EnhancedMobs extends JavaPlugin {
             getLogger().info(entity.getType().getKey() + " Lv" + level + " [" + traitText + "]");
         }
 
-        if (mainConfig.glowEnabled && level >= mainConfig.glowStrongLevel) {
+        // 検知範囲: 全レベル付きモブの FOLLOW_RANGE を min〜max 倍からランダム抽選で拡張する。
+        if (mainConfig.detectionEnabled && mainConfig.detectionMaxMult > 1.0) {
+            double span = Math.max(0.0, mainConfig.detectionMaxMult - mainConfig.detectionMinMult);
+            double factor = mainConfig.detectionMinMult
+                    + java.util.concurrent.ThreadLocalRandom.current().nextDouble() * span;
+            DIV.enhancedMobs.core.Mobs.addModifier(entity, org.bukkit.attribute.Attribute.FOLLOW_RANGE,
+                    new org.bukkit.NamespacedKey(this, "detection_range"),
+                    factor - 1.0, org.bukkit.attribute.AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+        }
+
+        // 個性: レベル非依存・一様ランダムに 1 つ配布する（プレイヤーには隠匿）。
+        DIV.enhancedMobs.personality.Personality personality = mainConfig.personalityEnabled
+                ? personalityService.assignAndApply(entity)
+                : null;
+
+        // 脅威化: MOB種別ごとの個別挙動を初期化（クリーパーのチャージ・ピグリン常時敵対など）。
+        threatService.onSpawn(entity, level);
+
+        // 五等星などレベル発光を抑止する個性は、危険度キューのグローを付けない。
+        boolean suppressGlow = personality != null && personality.suppressesLevelGlow();
+        if (mainConfig.glowEnabled && level >= mainConfig.glowStrongLevel && !suppressGlow) {
             entity.setGlowing(true);
         }
 
         getServer().getScheduler().runTask(this, () -> {
             if (entity.isValid()) {
                 traitDisplay.attach(entity, level, traitText);
+                // 1tick遅延: 湧き直後に付く自然装備を取りこぼさず、既装備なら上書きしない。
+                if (mainConfig.leatherCapEnabled) {
+                    DIV.enhancedMobs.core.MobGear.applyDefaultHelmet(entity);
+                }
             }
         });
     }
@@ -298,6 +348,18 @@ public final class EnhancedMobs extends JavaPlugin {
 
     public TraitService traits() {
         return traitService;
+    }
+
+    public PersonalityService personalities() {
+        return personalityService;
+    }
+
+    public ThreatService threats() {
+        return threatService;
+    }
+
+    public DIV.enhancedMobs.siege.SiegeManager siege() {
+        return siegeManager;
     }
 
     public DimensionConfig dimensions() {

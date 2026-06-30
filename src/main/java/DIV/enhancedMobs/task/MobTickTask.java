@@ -25,6 +25,7 @@ public final class MobTickTask implements Runnable {
             for (LivingEntity entity : world.getLivingEntities()) {
                 if (MobData.of(entity).isProcessed()) {
                     plugin.traits().tick(entity);
+                    plugin.threats().tick(entity);
                 }
             }
         }

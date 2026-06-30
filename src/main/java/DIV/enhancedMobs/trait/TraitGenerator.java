@@ -35,7 +35,11 @@ public final class TraitGenerator {
     public Map<Trait, Integer> generate(LivingEntity mob, int level) {
         double costFactor = config.traitCostFactor;
         boolean free = costFactor < 0.01;
-        int maxTrait = free ? Integer.MAX_VALUE : (int) (config.traitMaxCount / costFactor);
+        // 100レベル帯ごとの「壁」: 帯が1つ上がるごとに獲得可能な特性数の上限へ traitBandBonus を加算。
+        // 既定: 帯0=4, 帯1=6, 帯2=8 … （+2/帯）。cost-factor は従来通り上限全体を割って効かせる。
+        int band = level / config.bandSize;
+        int countCap = config.traitMaxCount + config.traitBandBonus * band;
+        int maxTrait = free ? Integer.MAX_VALUE : (int) (countCap / costFactor);
 
         List<Trait> pool = new ArrayList<>();
         for (Trait trait : registry.all()) {

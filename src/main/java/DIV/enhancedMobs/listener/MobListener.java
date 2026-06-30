@@ -4,6 +4,7 @@ import DIV.enhancedMobs.EnhancedMobs;
 import DIV.enhancedMobs.core.EntityState;
 import DIV.enhancedMobs.core.MobData;
 import DIV.enhancedMobs.core.MobTags;
+import DIV.enhancedMobs.core.PlayerData;
 import DIV.enhancedMobs.trait.gtsolo.BomberDispatchTrait;
 import DIV.enhancedMobs.trait.gtsolo.SorrowElegyTrait;
 import DIV.enhancedMobs.trait.gtsolo.SpacetimeBonePickerTrait;
@@ -11,6 +12,7 @@ import DIV.enhancedMobs.trait.gtsolo.SpacetimeChainOfCausalityTrait;
 import DIV.enhancedMobs.trait.gtsolo.SpacetimeDiffusionTrait;
 import DIV.enhancedMobs.trait.gtsolo.SpacetimeHeroTrait;
 import DIV.enhancedMobs.trait.gtsolo.SpacetimeInfiniteRecursionTrait;
+import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -80,7 +82,12 @@ public final class MobListener implements Listener {
         if (!exception && !plugin.dimensions().isEnabled(entity.getWorld())) {
             return;
         }
-        int level = plugin.difficulty().compute(entity.getLocation());
+        // 帯クランプ（上振れの100レベル壁越え抑制）は通常スポーンにのみ適用する。
+        // ボス例外・per-mob ボーナス持ちは意図的に難易度から乖離させるため対象外。
+        boolean bandLimited = !exception && !plugin.mobBonus().has(entity.getType());
+        int level = bandLimited
+                ? plugin.difficulty().computeBandLimited(entity.getLocation())
+                : plugin.difficulty().compute(entity.getLocation());
         level = plugin.mobBonus().apply(entity.getType(), level);
         plugin.initializeMob(entity, level);
         // 時空の敷衍: 新規スポーンへ確率で時空特性を抽選付与（初期化後に判定）。
@@ -181,6 +188,8 @@ public final class MobListener implements Listener {
                 LivingEntity attacker = resolveAttacker(byEntity.getDamager());
                 if (attacker != null && attacker != target && MobData.of(attacker).isProcessed()) {
                     plugin.traits().onHurtTarget(attacker, target, byEntity);
+                    plugin.personalities().onHurtTarget(attacker, target, byEntity);
+                    plugin.threats().onHurtTarget(attacker, target, byEntity);
                 }
             }
         } finally {
@@ -222,6 +231,7 @@ public final class MobListener implements Listener {
     public void onExplosionPrime(ExplosionPrimeEvent event) {
         if (event.getEntity() instanceof LivingEntity mob && MobData.of(mob).isProcessed()) {
             plugin.traits().onExplosionPrime(mob, event);
+            plugin.threats().onExplosionPrime(mob, event); // クリーパー再生爆破（特性処理の後）
         }
     }
 
@@ -259,6 +269,15 @@ public final class MobListener implements Listener {
         LivingEntity entity = event.getEntity();
         if (MobData.of(entity).isProcessed()) {
             plugin.traits().onDeath(entity, event);
+            plugin.threats().onDeath(entity, event); // スライムの分裂爆発など
+        }
+        // 警戒システム: プレイヤーが敵対モブを倒したら、その地点で警戒度を蓄積する。
+        if (plugin.mainConfig().alertEnabled && entity instanceof Monster) {
+            Player killer = entity.getKiller();
+            if (killer != null) {
+                PlayerData.of(killer).recordAlertKill(entity.getLocation(),
+                        Bukkit.getWorlds().get(0).getGameTime());
+            }
         }
         // 全死亡連動の時空系グローバルフック（保持者は死者ではなく近隣個体）。
         SpacetimeBonePickerTrait.onAnyDeath(entity);
